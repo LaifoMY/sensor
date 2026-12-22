@@ -110,6 +110,93 @@
     }
     button.secondary:hover { background: #475569; }
 
+    .control-panel {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 22px;
+      margin-bottom: 20px;
+    }
+
+    .control-info h2 {
+      font-size: 1rem;
+      font-weight: 600;
+    }
+
+    .control-info p {
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+
+    .switch-wrap {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 56px;
+      height: 30px;
+    }
+
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background-color: #475569;
+      transition: 0.25s;
+      border-radius: 999px;
+    }
+
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 22px;
+      width: 22px;
+      left: 4px;
+      bottom: 4px;
+      background-color: #ffffff;
+      transition: 0.25s;
+      border-radius: 50%;
+    }
+
+    input:checked + .slider {
+      background-color: var(--ok);
+    }
+
+    input:checked + .slider:before {
+      transform: translateX(26px);
+    }
+
+    .led-state-pill {
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    .led-state-pill.is-on {
+      color: #86efac;
+      border-color: #16a34a;
+      background: #052e16;
+    }
+
     .kpi-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -200,7 +287,7 @@
     <header>
       <div>
         <h1>Pemantauan Sensor AHT20 + BMP280</h1>
-        <p>Topik MQTT: <strong>AlifIman/data</strong> • Broker: <strong>test.mosquitto.org</strong></p>
+        <p>Topik Data: <strong>AlifIman/data</strong> • Topik LED: <strong>AlifIman/led</strong></p>
       </div>
       <div class="status-bar">
         <div class="badge">
@@ -211,6 +298,20 @@
         <button class="secondary" onclick="clearData()">Kosongkan Graf</button>
       </div>
     </header>
+
+    <section class="control-panel">
+      <div class="control-info">
+        <h2>Kawalan LED (GPIO 9)</h2>
+        <p>Menghantar arahan <strong>ON</strong> atau <strong>OFF</strong> ke topik <strong>AlifIman/led</strong></p>
+      </div>
+      <div class="switch-wrap">
+        <span id="ledPill" class="led-state-pill">LED: OFF</span>
+        <label class="switch" aria-label="Suis LED GPIO 9">
+          <input type="checkbox" id="ledSwitch" onchange="onLedSwitchChange(this.checked)" />
+          <span class="slider"></span>
+        </label>
+      </div>
+    </section>
 
     <section class="kpi-grid">
       <div class="kpi-card">
@@ -280,7 +381,8 @@
 
   <script>
     const MQTT_BROKER_URL = "wss://test.mosquitto.org:8081";
-    const MQTT_TOPIC = "AlifIman/data";
+    const MQTT_DATA_TOPIC = "AlifIman/data";
+    const MQTT_LED_TOPIC = "AlifIman/led";
     const MAX_POINTS = 30;
 
     function createChart(canvasId, label, color) {
@@ -344,6 +446,22 @@
       label.textContent = text;
     }
 
+    function syncLedUi(isOn) {
+      const sw = document.getElementById("ledSwitch");
+      const pill = document.getElementById("ledPill");
+      sw.checked = Boolean(isOn);
+      pill.textContent = isOn ? "LED: ON" : "LED: OFF";
+      pill.classList.toggle("is-on", Boolean(isOn));
+    }
+
+    function onLedSwitchChange(isChecked) {
+      const cmd = isChecked ? "ON" : "OFF";
+      syncLedUi(isChecked);
+      if (client && client.connected) {
+        client.publish(MQTT_LED_TOPIC, cmd, { qos: 0, retain: true });
+      }
+    }
+
     function updateDashboard(rawPayload) {
       let data;
       try {
@@ -353,9 +471,12 @@
         return;
       }
 
+      if (typeof data.led_on === "boolean") {
+        syncLedUi(data.led_on);
+      }
+
       const now = new Date().toLocaleTimeString("ms-MY", { hour12: false });
 
-      // Menyokong format JSON dari kod ESP32 sebelum ini atau format ringkas
       const tempVal = data.aht20_temp_c ?? data.bmp280_temp_c ?? data.temperature ?? data.temp;
       const humVal = data.aht20_humidity_pct ?? data.humidity ?? data.hum;
       const pressVal = data.bmp280_pressure_hpa ?? data.pressure ?? data.press;
@@ -399,7 +520,6 @@
       });
     }
 
-    // Sambungan MQTT WebSocket
     const clientId = "web_alifiman_" + Math.random().toString(16).slice(2, 8);
     const client = mqtt.connect(MQTT_BROKER_URL, {
       clientId,
@@ -408,8 +528,8 @@
     });
 
     client.on("connect", () => {
-      setStatus("connected", `Bersambung ke ${MQTT_TOPIC}`);
-      client.subscribe(MQTT_TOPIC, (err) => {
+      setStatus("connected", `Bersambung ke ${MQTT_DATA_TOPIC}`);
+      client.subscribe([MQTT_DATA_TOPIC, MQTT_LED_TOPIC], (err) => {
         if (err) {
           setStatus("error", "Gagal subscribe topik");
         }
@@ -429,12 +549,18 @@
     });
 
     client.on("message", (topic, message) => {
-      if (topic === MQTT_TOPIC) {
-        updateDashboard(message.toString());
+      const msgStr = message.toString().trim();
+      if (topic === MQTT_DATA_TOPIC) {
+        updateDashboard(msgStr);
+      } else if (topic === MQTT_LED_TOPIC) {
+        if (msgStr.toUpperCase() === "ON" || msgStr === "1") {
+          syncLedUi(true);
+        } else if (msgStr.toUpperCase() === "OFF" || msgStr === "0") {
+          syncLedUi(false);
+        }
       }
     });
 
-    // Mod simulasi untuk menguji paparan jika ESP32 belum aktif
     let simTimer = null;
     function toggleSimulasi() {
       const btn = document.getElementById("simBtn");
@@ -447,6 +573,7 @@
         simTimer = setInterval(() => {
           const sample = {
             device: "ESP32-S2-Mini-Sim",
+            led_on: document.getElementById("ledSwitch").checked,
             aht20_temp_c: +(28.5 + (Math.random() - 0.5) * 2).toFixed(2),
             aht20_humidity_pct: +(72 + (Math.random() - 0.5) * 8).toFixed(2),
             bmp280_pressure_hpa: +(1010.5 + (Math.random() - 0.5) * 4).toFixed(2),
