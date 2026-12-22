@@ -110,7 +110,7 @@
 
     .controls-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
       gap: 16px;
       margin-bottom: 20px;
     }
@@ -119,11 +119,143 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 16px;
+      gap: 14px;
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 14px;
       padding: 16px 20px;
+      transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.2s ease;
+    }
+
+    .control-card.green-active {
+      border-color: rgba(34, 197, 94, 0.75);
+      box-shadow: 0 0 24px rgba(34, 197, 94, 0.16);
+    }
+
+    .control-card.red-active {
+      border-color: rgba(239, 68, 68, 0.75);
+      box-shadow: 0 0 24px rgba(239, 68, 68, 0.16);
+    }
+
+    .led-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .led-logo-box {
+      position: relative;
+      width: 48px;
+      height: 48px;
+      border-radius: 12px;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+    }
+
+    .led-svg {
+      width: 28px;
+      height: 28px;
+      transition: transform 0.25s ease, filter 0.25s ease;
+    }
+
+    .led-svg .bulb-body,
+    .led-svg .bulb-core {
+      transition: fill 0.25s ease, stroke 0.25s ease, opacity 0.25s ease;
+    }
+
+    /* Keadaan OFF */
+    .led-logo-box.green .bulb-body {
+      fill: rgba(34, 197, 94, 0.14);
+      stroke: #22c55e;
+    }
+    .led-logo-box.green .bulb-core {
+      fill: #22c55e;
+      opacity: 0.25;
+    }
+
+    .led-logo-box.red .bulb-body {
+      fill: rgba(239, 68, 68, 0.14);
+      stroke: #ef4444;
+    }
+    .led-logo-box.red .bulb-core {
+      fill: #ef4444;
+      opacity: 0.25;
+    }
+
+    /* Animasi ON */
+    @keyframes pulseGreen {
+      0%, 100% {
+        transform: scale(1);
+        box-shadow: 0 0 10px rgba(34, 197, 94, 0.45), inset 0 0 8px rgba(34, 197, 94, 0.25);
+      }
+      50% {
+        transform: scale(1.06);
+        box-shadow: 0 0 22px rgba(34, 197, 94, 0.85), inset 0 0 12px rgba(134, 239, 172, 0.45);
+      }
+    }
+
+    @keyframes pulseRed {
+      0%, 100% {
+        transform: scale(1);
+        box-shadow: 0 0 10px rgba(239, 68, 68, 0.45), inset 0 0 8px rgba(239, 68, 68, 0.25);
+      }
+      50% {
+        transform: scale(1.06);
+        box-shadow: 0 0 22px rgba(239, 68, 68, 0.85), inset 0 0 12px rgba(252, 165, 165, 0.45);
+      }
+    }
+
+    @keyframes rayBlink {
+      0%, 100% { opacity: 0.35; transform: scale(0.95); }
+      50% { opacity: 1; transform: scale(1.08); }
+    }
+
+    .led-logo-box.green.is-on {
+      border-color: #4ade80;
+      background: rgba(20, 83, 45, 0.35);
+      animation: pulseGreen 1.4s ease-in-out infinite;
+    }
+
+    .led-logo-box.green.is-on .bulb-body {
+      fill: #22c55e;
+      stroke: #bbf7d0;
+    }
+
+    .led-logo-box.green.is-on .bulb-core {
+      fill: #dcfce7;
+      opacity: 1;
+    }
+
+    .led-logo-box.red.is-on {
+      border-color: #f87171;
+      background: rgba(127, 29, 29, 0.38);
+      animation: pulseRed 1.4s ease-in-out infinite;
+    }
+
+    .led-logo-box.red.is-on .bulb-body {
+      fill: #ef4444;
+      stroke: #fecaca;
+    }
+
+    .led-logo-box.red.is-on .bulb-core {
+      fill: #fee2e2;
+      opacity: 1;
+    }
+
+    .led-rays {
+      opacity: 0;
+      transform-origin: center;
+      transition: opacity 0.25s ease;
+    }
+
+    .led-logo-box.is-on .led-rays {
+      opacity: 1;
+      animation: rayBlink 1.4s ease-in-out infinite;
     }
 
     .control-info h2 {
@@ -196,18 +328,21 @@
       background: #0f172a;
       border: 1px solid var(--border);
       color: var(--muted);
+      transition: all 0.25s ease;
     }
 
     .led-pill.green-on {
       color: #86efac;
       border-color: #16a34a;
       background: #052e16;
+      box-shadow: 0 0 12px rgba(34, 197, 94, 0.35);
     }
 
     .led-pill.red-on {
       color: #fca5a5;
       border-color: #dc2626;
       background: #450a0a;
+      box-shadow: 0 0 12px rgba(239, 68, 68, 0.35);
     }
 
     .kpi-grid {
@@ -313,10 +448,26 @@
     </header>
 
     <section class="controls-grid">
-      <div class="control-card">
-        <div class="control-info">
-          <h2>LED Hijau (GPIO 9)</h2>
-          <p>Topik: <strong>AlifIman/led/green</strong></p>
+      <div class="control-card" id="greenCard">
+        <div class="led-left">
+          <div class="led-logo-box green" id="greenLogoBox" aria-hidden="true">
+            <svg class="led-svg" viewBox="0 0 32 32" fill="none">
+              <g class="led-rays" stroke="#4ade80" stroke-width="1.8" stroke-linecap="round">
+                <line x1="16" y1="2" x2="16" y2="5" />
+                <line x1="6" y1="6" x2="8.2" y2="8.2" />
+                <line x1="26" y1="6" x2="23.8" y2="8.2" />
+              </g>
+              <path class="bulb-body" d="M10 14C10 10.6863 12.6863 8 16 8C19.3137 8 22 10.6863 22 14V21H10V14Z" stroke-width="2" />
+              <circle class="bulb-core" cx="16" cy="14.5" r="2.6" />
+              <line x1="8" y1="21" x2="24" y2="21" stroke="#94a3b8" stroke-width="2.2" stroke-linecap="round" />
+              <line x1="13" y1="21" x2="13" y2="28" stroke="#94a3b8" stroke-width="2" stroke-linecap="round" />
+              <line x1="19" y1="21" x2="19" y2="28" stroke="#94a3b8" stroke-width="2" stroke-linecap="round" />
+            </svg>
+          </div>
+          <div class="control-info">
+            <h2>LED Hijau (GPIO 9)</h2>
+            <p>Topik: <strong>AlifIman/led/green</strong></p>
+          </div>
         </div>
         <div class="switch-wrap">
           <span id="greenPill" class="led-pill">OFF</span>
@@ -327,10 +478,26 @@
         </div>
       </div>
 
-      <div class="control-card">
-        <div class="control-info">
-          <h2>LED Merah (GPIO 7)</h2>
-          <p>Topik: <strong>AlifIman/led/red</strong></p>
+      <div class="control-card" id="redCard">
+        <div class="led-left">
+          <div class="led-logo-box red" id="redLogoBox" aria-hidden="true">
+            <svg class="led-svg" viewBox="0 0 32 32" fill="none">
+              <g class="led-rays" stroke="#f87171" stroke-width="1.8" stroke-linecap="round">
+                <line x1="16" y1="2" x2="16" y2="5" />
+                <line x1="6" y1="6" x2="8.2" y2="8.2" />
+                <line x1="26" y1="6" x2="23.8" y2="8.2" />
+              </g>
+              <path class="bulb-body" d="M10 14C10 10.6863 12.6863 8 16 8C19.3137 8 22 10.6863 22 14V21H10V14Z" stroke-width="2" />
+              <circle class="bulb-core" cx="16" cy="14.5" r="2.6" />
+              <line x1="8" y1="21" x2="24" y2="21" stroke="#94a3b8" stroke-width="2.2" stroke-linecap="round" />
+              <line x1="13" y1="21" x2="13" y2="28" stroke="#94a3b8" stroke-width="2" stroke-linecap="round" />
+              <line x1="19" y1="21" x2="19" y2="28" stroke="#94a3b8" stroke-width="2" stroke-linecap="round" />
+            </svg>
+          </div>
+          <div class="control-info">
+            <h2>LED Merah (GPIO 7)</h2>
+            <p>Topik: <strong>AlifIman/led/red</strong></p>
+          </div>
         </div>
         <div class="switch-wrap">
           <span id="redPill" class="led-pill">OFF</span>
@@ -480,11 +647,15 @@
       const on = Boolean(isOn);
       if (color === "green") {
         document.getElementById("greenSwitch").checked = on;
+        document.getElementById("greenLogoBox").classList.toggle("is-on", on);
+        document.getElementById("greenCard").classList.toggle("green-active", on);
         const pill = document.getElementById("greenPill");
         pill.textContent = on ? "ON" : "OFF";
         pill.className = "led-pill" + (on ? " green-on" : "");
       } else if (color === "red") {
         document.getElementById("redSwitch").checked = on;
+        document.getElementById("redLogoBox").classList.toggle("is-on", on);
+        document.getElementById("redCard").classList.toggle("red-active", on);
         const pill = document.getElementById("redPill");
         pill.textContent = on ? "ON" : "OFF";
         pill.className = "led-pill" + (on ? " red-on" : "");
