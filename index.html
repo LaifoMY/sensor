@@ -1,588 +1,201 @@
-<!DOCTYPE html>
-<html lang="ms">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Dashboard Sensor AlifIman/data (ESP32-S2 Mini)</title>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
-  <style>
-    :root {
-      --bg: #0f172a;
-      --card: #1e293b;
-      --border: #334155;
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --accent-temp: #f97316;
-      --accent-hum: #38bdf8;
-      --accent-press: #a855f7;
-      --accent-alt: #22c55e;
-      --ok: #22c55e;
-      --warn: #eab308;
-      --err: #ef4444;
+#include <WiFi.h>
+#include <PubSubClient.h>
+#include <Wire.h>
+#include <Adafruit_AHTX0.h>
+#include <Adafruit_BMP280.h>
+#include <ArduinoJson.h>
+
+// Tetapan Wi-Fi
+const char* WIFI_SSID = "NAMA_WIFI_ANDA";
+const char* WIFI_PASSWORD = "KATA_LALUAN_WIFI_ANDA";
+
+// Tetapan Broker Mosquitto Public & Topik MQTT
+const char* MQTT_SERVER = "test.mosquitto.org";
+const int MQTT_PORT = 1883;
+const char* MQTT_DATA_TOPIC = "AlifIman/data";
+const char* MQTT_GREEN_LED_TOPIC = "AlifIman/led/green";
+const char* MQTT_RED_LED_TOPIC = "AlifIman/led/red";
+
+// Pin I2C & LED ESP32-S2 Mini
+#define SDA_PIN 12
+#define SCL_PIN 11
+#define GREEN_LED_PIN 9
+#define RED_LED_PIN 7
+#define SEALEVELPRESSURE_HPA (1013.25)
+
+WiFiClient espClient;
+PubSubClient mqttClient(espClient);
+
+Adafruit_AHTX0 aht;
+Adafruit_BMP280 bmp;
+
+bool ahtReady = false;
+bool bmpReady = false;
+bool greenLedState = false;
+bool redLedState = false;
+unsigned long lastPublish = 0;
+const unsigned long PUBLISH_INTERVAL_MS = 5000;
+
+void setGreenLed(bool state) {
+  greenLedState = state;
+  digitalWrite(GREEN_LED_PIN, greenLedState ? HIGH : LOW);
+  Serial.print("LED Hijau (GPIO 9): ");
+  Serial.println(greenLedState ? "ON" : "OFF");
+}
+
+void setRedLed(bool state) {
+  redLedState = state;
+  digitalWrite(RED_LED_PIN, redLedState ? HIGH : LOW);
+  Serial.print("LED Merah (GPIO 7): ");
+  Serial.println(redLedState ? "ON" : "OFF");
+}
+
+bool parseLedCommand(const String& msg) {
+  return (msg.equalsIgnoreCase("ON") || msg == "1" || msg.equalsIgnoreCase("true"));
+}
+
+bool isOffCommand(const String& msg) {
+  return (msg.equalsIgnoreCase("OFF") || msg == "0" || msg.equalsIgnoreCase("false"));
+}
+
+void mqttCallback(char* topic, byte* payload, unsigned int length) {
+  String message;
+  message.reserve(length);
+  for (unsigned int i = 0; i < length; i++) {
+    message += (char)payload[i];
+  }
+  message.trim();
+
+  Serial.print("Mesej diterima [");
+  Serial.print(topic);
+  Serial.print("]: ");
+  Serial.println(message);
+
+  String topicStr = String(topic);
+  if (topicStr == MQTT_GREEN_LED_TOPIC) {
+    if (parseLedCommand(message)) setGreenLed(true);
+    else if (isOffCommand(message)) setGreenLed(false);
+  } else if (topicStr == MQTT_RED_LED_TOPIC) {
+    if (parseLedCommand(message)) setRedLed(true);
+    else if (isOffCommand(message)) setRedLed(false);
+  }
+}
+
+void connectWiFi() {
+  if (WiFi.status() == WL_CONNECTED) return;
+
+  Serial.print("Menyambung ke Wi-Fi: ");
+  Serial.println(WIFI_SSID);
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println("\nWi-Fi bersambung! IP: ");
+  Serial.println(WiFi.localIP());
+}
+
+void connectMQTT() {
+  while (!mqttClient.connected()) {
+    Serial.print("Menyambung ke broker MQTT ");
+    Serial.print(MQTT_SERVER);
+    Serial.print("...");
+
+    String clientId = "ESP32S2-AlifIman-" + String((uint32_t)ESP.getEfuseMac(), HEX);
+
+    if (mqttClient.connect(clientId.c_str())) {
+      Serial.println(" berjaya!");
+      mqttClient.subscribe(MQTT_GREEN_LED_TOPIC);
+      mqttClient.subscribe(MQTT_RED_LED_TOPIC);
+      Serial.println("Melanggan topik: AlifIman/led/green & AlifIman/led/red");
+    } else {
+      Serial.print(" gagal (rc=");
+      Serial.print(mqttClient.state());
+      Serial.println("). Cuba lagi dalam 3 saat...");
+      delay(3000);
+    }
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(1000);
+
+  pinMode(GREEN_LED_PIN, OUTPUT);
+  pinMode(RED_LED_PIN, OUTPUT);
+  setGreenLed(false);
+  setRedLed(false);
+
+  Wire.begin(SDA_PIN, SCL_PIN);
+
+  if (aht.begin(&Wire)) {
+    Serial.println("AHT20 berjaya dikesan.");
+    ahtReady = true;
+  } else {
+    Serial.println("Amaran: AHT20 tidak dikesan.");
+  }
+
+  if (bmp.begin(0x76)) {
+    Serial.println("BMP280 berjaya dikesan di 0x76.");
+    bmpReady = true;
+  } else if (bmp.begin(0x77)) {
+    Serial.println("BMP280 berjaya dikesan di 0x77.");
+    bmpReady = true;
+  } else {
+    Serial.println("Amaran: BMP280 tidak dikesan.");
+  }
+
+  connectWiFi();
+  mqttClient.setServer(MQTT_SERVER, MQTT_PORT);
+  mqttClient.setCallback(mqttCallback);
+}
+
+void loop() {
+  connectWiFi();
+  if (!mqttClient.connected()) {
+    connectMQTT();
+  }
+  mqttClient.loop();
+
+  unsigned long now = millis();
+  if (now - lastPublish >= PUBLISH_INTERVAL_MS) {
+    lastPublish = now;
+
+    JsonDocument doc;
+    doc["device"] = "ESP32-S2-Mini";
+    doc["led_green"] = greenLedState;
+    doc["led_red"] = redLedState;
+
+    if (ahtReady) {
+      sensors_event_t humidity, temp;
+      aht.getEvent(&humidity, &temp);
+      doc["aht20_temp_c"] = serialized(String(temp.temperature, 2));
+      doc["aht20_humidity_pct"] = serialized(String(humidity.relative_humidity, 2));
     }
 
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    if (bmpReady) {
+      float bmpTemp = bmp.readTemperature();
+      float pressureHpa = bmp.readPressure() / 100.0F;
+      float altitudeM = bmp.readAltitude(SEALEVELPRESSURE_HPA);
+
+      doc["bmp280_temp_c"] = serialized(String(bmpTemp, 2));
+      doc["bmp280_pressure_hpa"] = serialized(String(pressureHpa, 2));
+      doc["bmp280_altitude_m"] = serialized(String(altitudeM, 1));
     }
 
-    body {
-      background: var(--bg);
-      color: var(--text);
-      padding: 20px;
-      line-height: 1.5;
+    char payload[256];
+    size_t len = serializeJson(doc, payload, sizeof(payload));
+
+    if (len > 0 && mqttClient.publish(MQTT_DATA_TOPIC, payload, len)) {
+      Serial.print("Dihantar ke [");
+      Serial.print(MQTT_DATA_TOPIC);
+      Serial.print("]: ");
+      Serial.println(payload);
+    } else {
+      Serial.println("Gagal menghantar data ke MQTT.");
     }
-
-    .container {
-      max-width: 1280px;
-      margin: 0 auto;
-    }
-
-    header {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 16px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 18px 22px;
-      margin-bottom: 20px;
-    }
-
-    header h1 {
-      font-size: 1.35rem;
-      font-weight: 700;
-    }
-
-    header p {
-      color: var(--muted);
-      font-size: 0.9rem;
-    }
-
-    .status-bar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 12px;
-      border-radius: 999px;
-      font-size: 0.85rem;
-      font-weight: 600;
-      background: #0f172a;
-      border: 1px solid var(--border);
-    }
-
-    .dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-      background: var(--warn);
-    }
-
-    .dot.connected { background: var(--ok); }
-    .dot.error { background: var(--err); }
-
-    button {
-      background: #2563eb;
-      color: #fff;
-      border: none;
-      border-radius: 8px;
-      padding: 8px 14px;
-      font-size: 0.85rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-
-    button:hover { background: #1d4ed8; }
-    button.secondary {
-      background: #334155;
-    }
-    button.secondary:hover { background: #475569; }
-
-    .control-panel {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 16px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 16px 22px;
-      margin-bottom: 20px;
-    }
-
-    .control-info h2 {
-      font-size: 1rem;
-      font-weight: 600;
-    }
-
-    .control-info p {
-      color: var(--muted);
-      font-size: 0.85rem;
-    }
-
-    .switch-wrap {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-
-    .switch {
-      position: relative;
-      display: inline-block;
-      width: 56px;
-      height: 30px;
-    }
-
-    .switch input {
-      opacity: 0;
-      width: 0;
-      height: 0;
-    }
-
-    .slider {
-      position: absolute;
-      cursor: pointer;
-      inset: 0;
-      background-color: #475569;
-      transition: 0.25s;
-      border-radius: 999px;
-    }
-
-    .slider:before {
-      position: absolute;
-      content: "";
-      height: 22px;
-      width: 22px;
-      left: 4px;
-      bottom: 4px;
-      background-color: #ffffff;
-      transition: 0.25s;
-      border-radius: 50%;
-    }
-
-    input:checked + .slider {
-      background-color: var(--ok);
-    }
-
-    input:checked + .slider:before {
-      transform: translateX(26px);
-    }
-
-    .led-state-pill {
-      padding: 5px 12px;
-      border-radius: 999px;
-      font-size: 0.82rem;
-      font-weight: 700;
-      background: #0f172a;
-      border: 1px solid var(--border);
-      color: var(--muted);
-    }
-
-    .led-state-pill.is-on {
-      color: #86efac;
-      border-color: #16a34a;
-      background: #052e16;
-    }
-
-    .kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 16px;
-      margin-bottom: 22px;
-    }
-
-    .kpi-card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 18px;
-    }
-
-    .kpi-label {
-      color: var(--muted);
-      font-size: 0.85rem;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-    }
-
-    .kpi-value {
-      font-size: 2rem;
-      font-weight: 700;
-      margin: 6px 0;
-    }
-
-    .kpi-sub {
-      font-size: 0.8rem;
-      color: var(--muted);
-    }
-
-    .charts-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 20px;
-    }
-
-    @media (max-width: 900px) {
-      .charts-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    .chart-card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 18px;
-    }
-
-    .chart-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      margin-bottom: 12px;
-    }
-
-    .chart-title {
-      font-size: 1rem;
-      font-weight: 600;
-    }
-
-    .chart-unit {
-      font-size: 0.85rem;
-      color: var(--muted);
-    }
-
-    .canvas-wrap {
-      position: relative;
-      height: 260px;
-      width: 100%;
-    }
-
-    footer {
-      margin-top: 18px;
-      color: var(--muted);
-      font-size: 0.82rem;
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 10px;
-    }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <header>
-      <div>
-        <h1>Pemantauan Sensor AHT20 + BMP280</h1>
-        <p>Topik Data: <strong>AlifIman/data</strong> • Topik LED: <strong>AlifIman/led</strong></p>
-      </div>
-      <div class="status-bar">
-        <div class="badge">
-          <span id="statusDot" class="dot"></span>
-          <span id="statusText">Menyambung...</span>
-        </div>
-        <button class="secondary" onclick="toggleSimulasi()" id="simBtn">Mod Simulasi: OFF</button>
-        <button class="secondary" onclick="clearData()">Kosongkan Graf</button>
-      </div>
-    </header>
-
-    <section class="control-panel">
-      <div class="control-info">
-        <h2>Kawalan LED (GPIO 9)</h2>
-        <p>Menghantar arahan <strong>ON</strong> atau <strong>OFF</strong> ke topik <strong>AlifIman/led</strong></p>
-      </div>
-      <div class="switch-wrap">
-        <span id="ledPill" class="led-state-pill">LED: OFF</span>
-        <label class="switch" aria-label="Suis LED GPIO 9">
-          <input type="checkbox" id="ledSwitch" onchange="onLedSwitchChange(this.checked)" />
-          <span class="slider"></span>
-        </label>
-      </div>
-    </section>
-
-    <section class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-label">Suhu</div>
-        <div class="kpi-value" id="valTemp" style="color: var(--accent-temp);">-- °C</div>
-        <div class="kpi-sub" id="subTemp">Menunggu data...</div>
-      </div>
-
-      <div class="kpi-card">
-        <div class="kpi-label">Kelembapan</div>
-        <div class="kpi-value" id="valHum" style="color: var(--accent-hum);">-- %RH</div>
-        <div class="kpi-sub" id="subHum">Sensor AHT20</div>
-      </div>
-
-      <div class="kpi-card">
-        <div class="kpi-label">Tekanan Udara</div>
-        <div class="kpi-value" id="valPress" style="color: var(--accent-press);">-- hPa</div>
-        <div class="kpi-sub" id="subPress">Sensor BMP280</div>
-      </div>
-
-      <div class="kpi-card">
-        <div class="kpi-label">Ketinggian</div>
-        <div class="kpi-value" id="valAlt" style="color: var(--accent-alt);">-- m</div>
-        <div class="kpi-sub" id="subAlt">Anggaran (1013.25 hPa)</div>
-      </div>
-    </section>
-
-    <section class="charts-grid">
-      <div class="chart-card">
-        <div class="chart-header">
-          <span class="chart-title">Graf Suhu</span>
-          <span class="chart-unit">°C</span>
-        </div>
-        <div class="canvas-wrap"><canvas id="chartTemp"></canvas></div>
-      </div>
-
-      <div class="chart-card">
-        <div class="chart-header">
-          <span class="chart-title">Graf Kelembapan</span>
-          <span class="chart-unit">%RH</span>
-        </div>
-        <div class="canvas-wrap"><canvas id="chartHum"></canvas></div>
-      </div>
-
-      <div class="chart-card">
-        <div class="chart-header">
-          <span class="chart-title">Graf Tekanan Udara</span>
-          <span class="chart-unit">hPa</span>
-        </div>
-        <div class="canvas-wrap"><canvas id="chartPress"></canvas></div>
-      </div>
-
-      <div class="chart-card">
-        <div class="chart-header">
-          <span class="chart-title">Graf Ketinggian</span>
-          <span class="chart-unit">meter (m)</span>
-        </div>
-        <div class="canvas-wrap"><canvas id="chartAlt"></canvas></div>
-      </div>
-    </section>
-
-    <footer>
-      <span id="lastUpdate">Kemaskini terakhir: -</span>
-      <span id="rawPreview">Payload: -</span>
-    </footer>
-  </div>
-
-  <script>
-    const MQTT_BROKER_URL = "wss://test.mosquitto.org:8081";
-    const MQTT_DATA_TOPIC = "AlifIman/data";
-    const MQTT_LED_TOPIC = "AlifIman/led";
-    const MAX_POINTS = 30;
-
-    function createChart(canvasId, label, color) {
-      const ctx = document.getElementById(canvasId).getContext("2d");
-      return new Chart(ctx, {
-        type: "line",
-        data: {
-          labels: [],
-          datasets: [{
-            label,
-            data: [],
-            borderColor: color,
-            backgroundColor: color + "22",
-            borderWidth: 2.5,
-            pointRadius: 3,
-            tension: 0.3,
-            fill: true
-          }]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          animation: false,
-          plugins: {
-            legend: { display: false }
-          },
-          scales: {
-            x: {
-              ticks: { color: "#94a3b8", maxTicksLimit: 6 },
-              grid: { color: "#1e293b" }
-            },
-            y: {
-              ticks: { color: "#94a3b8" },
-              grid: { color: "#33415555" }
-            }
-          }
-        }
-      });
-    }
-
-    const chartTemp = createChart("chartTemp", "Suhu (°C)", "#f97316");
-    const chartHum = createChart("chartHum", "Kelembapan (%RH)", "#38bdf8");
-    const chartPress = createChart("chartPress", "Tekanan Udara (hPa)", "#a855f7");
-    const chartAlt = createChart("chartAlt", "Ketinggian (m)", "#22c55e");
-
-    function pushPoint(chart, timeLabel, value) {
-      if (typeof value !== "number" || Number.isNaN(value)) return;
-      chart.data.labels.push(timeLabel);
-      chart.data.datasets[0].data.push(value);
-      if (chart.data.labels.length > MAX_POINTS) {
-        chart.data.labels.shift();
-        chart.data.datasets[0].data.shift();
-      }
-      chart.update();
-    }
-
-    function setStatus(state, text) {
-      const dot = document.getElementById("statusDot");
-      const label = document.getElementById("statusText");
-      dot.className = "dot" + (state ? " " + state : "");
-      label.textContent = text;
-    }
-
-    function syncLedUi(isOn) {
-      const sw = document.getElementById("ledSwitch");
-      const pill = document.getElementById("ledPill");
-      sw.checked = Boolean(isOn);
-      pill.textContent = isOn ? "LED: ON" : "LED: OFF";
-      pill.classList.toggle("is-on", Boolean(isOn));
-    }
-
-    function onLedSwitchChange(isChecked) {
-      const cmd = isChecked ? "ON" : "OFF";
-      syncLedUi(isChecked);
-      if (client && client.connected) {
-        client.publish(MQTT_LED_TOPIC, cmd, { qos: 0, retain: true });
-      }
-    }
-
-    function updateDashboard(rawPayload) {
-      let data;
-      try {
-        data = typeof rawPayload === "string" ? JSON.parse(rawPayload) : rawPayload;
-      } catch (e) {
-        console.warn("Payload bukan JSON sah:", rawPayload);
-        return;
-      }
-
-      if (typeof data.led_on === "boolean") {
-        syncLedUi(data.led_on);
-      }
-
-      const now = new Date().toLocaleTimeString("ms-MY", { hour12: false });
-
-      const tempVal = data.aht20_temp_c ?? data.bmp280_temp_c ?? data.temperature ?? data.temp;
-      const humVal = data.aht20_humidity_pct ?? data.humidity ?? data.hum;
-      const pressVal = data.bmp280_pressure_hpa ?? data.pressure ?? data.press;
-      const altVal = data.bmp280_altitude_m ?? data.altitude ?? data.alt;
-
-      if (tempVal !== undefined && tempVal !== null) {
-        const num = Number(tempVal);
-        document.getElementById("valTemp").textContent = `${num.toFixed(2)} °C`;
-        document.getElementById("subTemp").textContent =
-          data.aht20_temp_c !== undefined ? "Sumber: AHT20" : "Sumber: BMP280";
-        pushPoint(chartTemp, now, num);
-      }
-
-      if (humVal !== undefined && humVal !== null) {
-        const num = Number(humVal);
-        document.getElementById("valHum").textContent = `${num.toFixed(2)} %RH`;
-        pushPoint(chartHum, now, num);
-      }
-
-      if (pressVal !== undefined && pressVal !== null) {
-        const num = Number(pressVal);
-        document.getElementById("valPress").textContent = `${num.toFixed(2)} hPa`;
-        pushPoint(chartPress, now, num);
-      }
-
-      if (altVal !== undefined && altVal !== null) {
-        const num = Number(altVal);
-        document.getElementById("valAlt").textContent = `${num.toFixed(1)} m`;
-        pushPoint(chartAlt, now, num);
-      }
-
-      document.getElementById("lastUpdate").textContent = `Kemaskini terakhir: ${now}`;
-      document.getElementById("rawPreview").textContent = `Payload: ${JSON.stringify(data)}`;
-    }
-
-    function clearData() {
-      [chartTemp, chartHum, chartPress, chartAlt].forEach((c) => {
-        c.data.labels = [];
-        c.data.datasets[0].data = [];
-        c.update();
-      });
-    }
-
-    const clientId = "web_alifiman_" + Math.random().toString(16).slice(2, 8);
-    const client = mqtt.connect(MQTT_BROKER_URL, {
-      clientId,
-      clean: true,
-      reconnectPeriod: 4000
-    });
-
-    client.on("connect", () => {
-      setStatus("connected", `Bersambung ke ${MQTT_DATA_TOPIC}`);
-      client.subscribe([MQTT_DATA_TOPIC, MQTT_LED_TOPIC], (err) => {
-        if (err) {
-          setStatus("error", "Gagal subscribe topik");
-        }
-      });
-    });
-
-    client.on("reconnect", () => {
-      setStatus("", "Menyambung semula...");
-    });
-
-    client.on("offline", () => {
-      setStatus("error", "Terputus sambungan");
-    });
-
-    client.on("error", () => {
-      setStatus("error", "Ralat sambungan MQTT");
-    });
-
-    client.on("message", (topic, message) => {
-      const msgStr = message.toString().trim();
-      if (topic === MQTT_DATA_TOPIC) {
-        updateDashboard(msgStr);
-      } else if (topic === MQTT_LED_TOPIC) {
-        if (msgStr.toUpperCase() === "ON" || msgStr === "1") {
-          syncLedUi(true);
-        } else if (msgStr.toUpperCase() === "OFF" || msgStr === "0") {
-          syncLedUi(false);
-        }
-      }
-    });
-
-    let simTimer = null;
-    function toggleSimulasi() {
-      const btn = document.getElementById("simBtn");
-      if (simTimer) {
-        clearInterval(simTimer);
-        simTimer = null;
-        btn.textContent = "Mod Simulasi: OFF";
-      } else {
-        btn.textContent = "Mod Simulasi: ON";
-        simTimer = setInterval(() => {
-          const sample = {
-            device: "ESP32-S2-Mini-Sim",
-            led_on: document.getElementById("ledSwitch").checked,
-            aht20_temp_c: +(28.5 + (Math.random() - 0.5) * 2).toFixed(2),
-            aht20_humidity_pct: +(72 + (Math.random() - 0.5) * 8).toFixed(2),
-            bmp280_pressure_hpa: +(1010.5 + (Math.random() - 0.5) * 4).toFixed(2),
-            bmp280_altitude_m: +(24 + (Math.random() - 0.5) * 6).toFixed(1)
-          };
-          updateDashboard(sample);
-        }, 2000);
-      }
-    }
-  </script>
-</body>
-</html>
+  }
+}
